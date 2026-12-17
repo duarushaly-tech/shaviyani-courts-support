@@ -1236,11 +1236,11 @@ pub fn get_app_name() -> String {
     hbb_common::config::APP_NAME.read().unwrap().clone()
 }
 
-#[inline]
 /// Name shown to people in window titles. APP_NAME stays without spaces because
 /// it is also the Windows service name, install folder and URI scheme.
 pub const DISPLAY_APP_NAME: &str = "Shaviyani Courts Support";
 
+#[inline]
 pub fn is_rustdesk() -> bool {
     hbb_common::config::APP_NAME.read().unwrap().eq("RustDesk")
 }
