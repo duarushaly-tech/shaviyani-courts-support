@@ -4,6 +4,8 @@ use hbb_common::{config, log};
 
 const RENDEZVOUS_SERVER: &str = "217.216.38.123";
 const SERVER_KEY: &str = "tCUvGIFO6SERVONEXcwBjHvvvS1mYEZQmYPTZcJ3sCU=";
+/// scs-api: mCourts ID sign-in, court PC list and shared address book.
+const API_SERVER: &str = "https://support.mcourts.link";
 const INSTALL_ARG: &str = "--scs-install";
 
 /// Locks the client to the court server and hides what staff do not need.
@@ -13,6 +15,7 @@ pub fn apply_builtin_settings() {
     if let Ok(mut s) = config::OVERWRITE_SETTINGS.write() {
         s.insert("custom-rendezvous-server".to_owned(), RENDEZVOUS_SERVER.to_owned());
         s.insert("key".to_owned(), SERVER_KEY.to_owned());
+        s.insert("api-server".to_owned(), API_SERVER.to_owned());
     }
     if let Ok(mut s) = config::BUILTIN_SETTINGS.write() {
         for k in [
@@ -20,6 +23,7 @@ pub fn apply_builtin_settings() {
             "hide-server-settings",
             "hide-proxy-settings",
             "hide-websocket-settings",
+            "hide-account-password-login",
         ] {
             s.insert(k.to_owned(), "Y".to_owned());
         }
