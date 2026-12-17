@@ -3084,8 +3084,11 @@ int versionCmp(String v1, String v2) {
   return bind.versionToNumber(v: v1) - bind.versionToNumber(v: v2);
 }
 
+/// Name shown to people; matches DISPLAY_APP_NAME in src/common.rs.
+const String kDisplayAppName = 'Shaviyani Courts Support';
+
 String getWindowName({WindowType? overrideType}) {
-  final name = bind.mainGetAppNameSync();
+  const name = kDisplayAppName;
   switch (overrideType ?? kWindowType) {
     case WindowType.Main:
       return name;
