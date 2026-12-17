@@ -58,6 +58,7 @@ pub fn core_main() -> Option<CoreMainAction> {
     }
     #[cfg(not(all(target_os = "linux", feature = "drm")))]
     crate::load_custom_client();
+    crate::scs::apply_builtin_settings();
     #[cfg(windows)]
     if !crate::platform::windows::bootstrap() {
         // return None to terminate the process
@@ -149,6 +150,10 @@ pub fn core_main() -> Option<CoreMainAction> {
     if click_setup && !config::is_disable_installation() {
         args.push("--install".to_owned());
         flutter_args.push("--install".to_string());
+    }
+    #[cfg(windows)]
+    if crate::scs::install_on_first_run(&args) {
+        return None;
     }
     if args.contains(&"--noinstall".to_string()) {
         args.clear();
