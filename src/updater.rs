@@ -193,10 +193,10 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
 #[cfg(target_os = "windows")]
 fn check_update_scs() -> ResultType<()> {
     let Some(release) = crate::scs::newer_release()? else {
-        log::debug!("No update available (build {}).", crate::scs::BUILD);
+        log::debug!("No update available ({}).", crate::scs::VERSION);
         return Ok(());
     };
-    let version = format!("build {}", release.build);
+    let version = release.version.clone();
     log::info!("New release available: {}", version);
     let file_path = std::env::temp_dir().join(format!("ShaviyaniCourtsSupport-build{}.exe", release.build));
     ensure_verified_update_artifact(release.url, &file_path, release.size, &release.sha256)?;

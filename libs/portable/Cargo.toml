@@ -1,6 +1,6 @@
 [package]
 name = "rustdesk-portable-packer"
-version = "1.5.5"
+version = "1.0.3"
 edition = "2021"
 description = "RustDesk Remote Desktop"
 
@@ -32,7 +32,7 @@ ProductName = "Shaviyani Courts Support"
 CompanyName = "Shaviyani Atoll Court"
 OriginalFilename = "ShaviyaniCourtsSupport.exe"
 FileDescription = "Shaviyani Courts Support"
-#ProductVersion = ""
+ProductVersion = "1.0.3"
 
 [target.'cfg(target_os="windows")'.build-dependencies]
 winres = "0.1"

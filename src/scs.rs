@@ -8,10 +8,19 @@ const SERVER_KEY: &str = "tCUvGIFO6SERVONEXcwBjHvvvS1mYEZQmYPTZcJ3sCU=";
 const API_SERVER: &str = "https://support.mcourts.link";
 const INSTALL_ARG: &str = "--scs-install";
 
-/// Our own release number. Raise it for every installer published with publish.sh;
-/// installed PCs update themselves when support.mcourts.link/version.json has a higher one.
-/// (The RustDesk version, 1.5.5, stays as it is.)
-pub const BUILD: u64 = 2;
+/// Shaviyani Courts Support version, shown in About, in Windows "Installed apps" and on
+/// support.mcourts.link. Change it with `bash /c/scs/bump.sh X.Y.Z` before each release;
+/// installed PCs update themselves when version.json has a higher one.
+/// The RustDesk base version (crate::VERSION, 1.5.5) is left alone: peers and the
+/// server use it to decide which features the other side supports.
+pub const VERSION: &str = "1.0.3";
+
+/// VERSION as one number for comparing releases: 1.2.3 is 10203.
+/// Builds before 1.0.3 compare only this "build" field (they were build 1 and 2).
+pub fn build_number(version: &str) -> u64 {
+    let p: Vec<u64> = version.split('.').map(|x| x.trim().parse().unwrap_or(0)).collect();
+    p.first().copied().unwrap_or(0) * 10000 + p.get(1).copied().unwrap_or(0) * 100 + p.get(2).copied().unwrap_or(0)
+}
 const RELEASE_INFO_URL: &str = "https://support.mcourts.link/version.json";
 const DOWNLOAD_URL: &str = "https://support.mcourts.link/download";
 /// How often the installed service looks for a new release.
@@ -19,6 +28,7 @@ pub const UPDATE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from
 
 /// A release newer than this build, as published in version.json.
 pub struct Release {
+    pub version: String,
     pub build: u64,
     pub size: u64,
     pub sha256: String,
@@ -34,7 +44,7 @@ pub fn newer_release() -> hbb_common::ResultType<Option<Release>> {
     }
     let v: serde_json::Value = serde_json::from_str(&resp.text()?)?;
     let build = v["build"].as_u64().unwrap_or(1);
-    if build <= BUILD {
+    if build <= build_number(VERSION) {
         return Ok(None);
     }
     let size = v["size"].as_u64().unwrap_or(0);
@@ -42,7 +52,8 @@ pub fn newer_release() -> hbb_common::ResultType<Option<Release>> {
     if size == 0 || size > 512 * 1024 * 1024 || sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         hbb_common::bail!("version.json has no valid size/sha256 for build {}", build);
     }
-    Ok(Some(Release { build, size, sha256, url: DOWNLOAD_URL }))
+    let version = v["version"].as_str().unwrap_or_default().to_owned();
+    Ok(Some(Release { version, build, size, sha256, url: DOWNLOAD_URL }))
 }
 
 /// Locks the client to the court server and hides what staff do not need.
