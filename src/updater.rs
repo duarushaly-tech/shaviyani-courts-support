@@ -159,7 +159,8 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
     }
 
     let mut last_check_time = Instant::now();
-    let mut check_interval = DUR_ONE_DAY;
+    let regular_interval = if crate::is_custom_client() { crate::scs::UPDATE_CHECK_INTERVAL } else { DUR_ONE_DAY };
+    let mut check_interval = regular_interval;
     loop {
         let recv_res = rx_msg.recv_timeout(check_interval);
         match &recv_res {
@@ -178,7 +179,7 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
                     check_interval = RETRY_INTERVAL;
                 } else {
                     last_check_time = Instant::now();
-                    check_interval = DUR_ONE_DAY;
+                    check_interval = regular_interval;
                 }
             }
             Ok(UpdateMsg::Exit) => break,
@@ -186,7 +187,30 @@ fn start_auto_update_check_(rx_msg: Receiver<UpdateMsg>) {
     }
 }
 
+/// Shaviyani Courts Support: update from support.mcourts.link instead of GitHub.
+/// Always on (no allow-auto-update option needed); the download is checked against
+/// the size and SHA-256 in version.json before it is run.
+#[cfg(target_os = "windows")]
+fn check_update_scs() -> ResultType<()> {
+    let Some(release) = crate::scs::newer_release()? else {
+        log::debug!("No update available (build {}).", crate::scs::BUILD);
+        return Ok(());
+    };
+    let version = format!("build {}", release.build);
+    log::info!("New release available: {}", version);
+    let file_path = std::env::temp_dir().join(format!("ShaviyaniCourtsSupport-build{}.exe", release.build));
+    ensure_verified_update_artifact(release.url, &file_path, release.size, &release.sha256)?;
+    if has_no_active_conns() {
+        update_new_version(false, &version, &file_path, &release.sha256);
+    }
+    Ok(())
+}
+
 fn check_update(manually: bool) -> ResultType<()> {
+    #[cfg(target_os = "windows")]
+    if crate::is_custom_client() {
+        return check_update_scs();
+    }
     // On macOS, auto-update is handled by check_update_as_root() in the service process.
     // The shared check_update() path is only used for manual update checks from the GUI.
     #[cfg(target_os = "macos")]
