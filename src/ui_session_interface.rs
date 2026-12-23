@@ -1977,7 +1977,15 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let (sender, mut receiver) = mpsc::unbounded_channel::<Data>();
     *handler.sender.write().unwrap() = Some(sender.clone());
-    let token = LocalConfig::get_option("access_token");
+    // Shaviyani Courts Support: no sign-in token for the rendezvous server. With one, the client
+    // first waits for the server's key exchange, which our open source hbbs never starts, so a
+    // signed-in person could not connect at all ("Failed to secure tcp"). hbbs ignores the token,
+    // and the session itself stays end-to-end encrypted.
+    let token = if crate::is_custom_client() {
+        String::new()
+    } else {
+        LocalConfig::get_option("access_token")
+    };
     let key = crate::get_key(false).await;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if handler.is_port_forward() {

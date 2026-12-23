@@ -39,6 +39,8 @@ fn make_tray() -> hbb_common::ResultType<()> {
         log::info!("Another tray process is already running in this session, exit");
         return Ok(());
     }
+    #[cfg(windows)]
+    crate::scs::watch_invites();
 
     let icon;
     #[cfg(target_os = "macos")]

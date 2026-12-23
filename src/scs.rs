@@ -16,7 +16,7 @@ const HANDED_OVER_ENV: &str = "SCS_HANDED_OVER";
 /// installed PCs update themselves when version.json has a higher one.
 /// The RustDesk base version (crate::VERSION, 1.5.5) is left alone: peers and the
 /// server use it to decide which features the other side supports.
-pub const VERSION: &str = "1.1.1";
+pub const VERSION: &str = "1.1.2";
 
 /// VERSION as one number for comparing releases: 1.2.3 is 10203.
 /// Builds before 1.0.3 compare only this "build" field (they were build 1 and 2).
@@ -137,4 +137,96 @@ pub fn install_on_first_run(args: &[String]) -> bool {
         .env_remove(crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY)
         .spawn()
         .is_ok()
+}
+
+const INVITE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Runs in the tray program, which is there also while the app window is closed: shows a
+/// Windows notification for every new invite. A click on it opens the app, where the invite waits.
+#[cfg(windows)]
+pub fn watch_invites() {
+    std::thread::spawn(|| {
+        if let Err(e) = register_notification_name() {
+            log::error!("Notification name not registered: {}", e);
+        }
+        let mut seen = std::collections::HashSet::<String>::new();
+        loop {
+            std::thread::sleep(INVITE_CHECK_INTERVAL);
+            match incoming_invites() {
+                Ok(list) => {
+                    for (id, text) in &list {
+                        if !seen.contains(id) {
+                            notify_invite(text);
+                        }
+                    }
+                    seen = list.into_iter().map(|(id, _)| id).collect();
+                }
+                Err(e) => log::debug!("invites: {}", e),
+            }
+        }
+    });
+}
+
+/// (invite id, text to show) of the invites waiting for the person signed in here.
+#[cfg(windows)]
+fn incoming_invites() -> hbb_common::ResultType<Vec<(String, String)>> {
+    // From the file: the main window, another process, signs in and out.
+    let token = config::LocalConfig::get_option_from_file("access_token");
+    if token.is_empty() {
+        return Ok(vec![]);
+    }
+    let url = format!("{}/api/mc/invites", API_SERVER);
+    let resp = crate::hbbs_http::create_http_client_with_url_strict(&url)?
+        .get(&url)
+        .header("Authorization", format!("Bearer {}", token))
+        .timeout(std::time::Duration::from_secs(10))
+        .send()?;
+    if !resp.status().is_success() {
+        hbb_common::bail!("HTTP {}", resp.status());
+    }
+    let v: serde_json::Value = serde_json::from_str(&resp.text()?)?;
+    let field = |i: &serde_json::Value, k: &str| i[k].as_str().unwrap_or_default().to_owned();
+    Ok(v["incoming"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|i| {
+                    let text = format!("{} ({}) invites you to PC {}", field(i, "name"), field(i, "jin"), field(i, "pc"));
+                    (field(i, "id"), text)
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+#[cfg(windows)]
+fn notify_invite(text: &str) {
+    use tauri_winrt_notification::{Duration, Sound, Toast};
+    let shown = Toast::new(&crate::get_app_name())
+        .title("Remote support invite")
+        .text1(text)
+        .text2("Click to open")
+        .sound(Some(Sound::Default))
+        .duration(Duration::Long)
+        .on_activated(|| {
+            crate::run_me::<&str>(vec![]).ok();
+            Ok(())
+        })
+        .show();
+    if let Err(e) = shown {
+        log::error!("Invite notification not shown: {}", e);
+    }
+}
+
+/// Windows shows this name and icon on the notifications.
+#[cfg(windows)]
+fn register_notification_name() -> std::io::Result<()> {
+    let (key, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .create_subkey(format!("Software\\Classes\\AppUserModelId\\{}", crate::get_app_name()))?;
+    key.set_value("DisplayName", &"Shaviyani Courts Support")?;
+    if let Some(dir) = std::env::current_exe()?.parent() {
+        let icon = dir.join("data\\flutter_assets\\assets\\icon.png");
+        key.set_value("IconUri", &icon.to_string_lossy().to_string())?;
+    }
+    Ok(())
 }
