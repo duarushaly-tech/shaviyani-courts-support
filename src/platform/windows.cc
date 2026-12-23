@@ -290,6 +290,72 @@ extern "C"
         return hProcess;
     }
 
+    // Shaviyani Courts Support: starts `cmd` as the person whose desktop this is, without
+    // administrator rights. The installer runs elevated, sometimes under another (admin)
+    // account; whatever it starts directly would use that account's settings and Chrome.
+    // Returns 0 or a Windows error code.
+    DWORD LaunchAsDesktopUserWin(LPWSTR cmd, LPCWSTR dir)
+    {
+        HWND shell = GetShellWindow();
+        DWORD pid = 0;
+        if (!shell || !GetWindowThreadProcessId(shell, &pid) || !pid)
+            return ERROR_NOT_FOUND;
+
+        // Needed to open the shell of another account.
+        HANDLE self = NULL;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &self))
+        {
+            TOKEN_PRIVILEGES tp;
+            ZeroMemory(&tp, sizeof tp);
+            tp.PrivilegeCount = 1;
+            tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            if (LookupPrivilegeValueW(NULL, L"SeDebugPrivilege", &tp.Privileges[0].Luid))
+                AdjustTokenPrivileges(self, FALSE, &tp, 0, NULL, NULL);
+            CloseHandle(self);
+        }
+
+        DWORD err = 0;
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!process)
+            return GetLastError();
+        HANDLE token = NULL;
+        if (!OpenProcessToken(process, TOKEN_DUPLICATE | TOKEN_QUERY, &token))
+            err = GetLastError();
+        CloseHandle(process);
+        if (err)
+            return err;
+        HANDLE primary = NULL;
+        if (!DuplicateTokenEx(token,
+                              TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID,
+                              NULL, SecurityImpersonation, TokenPrimary, &primary))
+            err = GetLastError();
+        CloseHandle(token);
+        if (err)
+            return err;
+
+        LPVOID env = NULL;
+        if (!CreateEnvironmentBlock(&env, primary, FALSE))
+            env = NULL;
+        STARTUPINFOW si;
+        ZeroMemory(&si, sizeof si);
+        si.cb = sizeof si;
+        PROCESS_INFORMATION pi;
+        ZeroMemory(&pi, sizeof pi);
+        if (!env)
+            err = ERROR_BAD_ENVIRONMENT; // never hand over the administrator's own environment
+        else if (CreateProcessWithTokenW(primary, 0, NULL, cmd, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env, dir, &si, &pi))
+        {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        else
+            err = GetLastError();
+        if (env)
+            DestroyEnvironmentBlock(env);
+        CloseHandle(primary);
+        return err;
+    }
+
     // Switch the current thread to the specified desktop
     static bool
     switchToDesktop(HDESK desktop)

@@ -567,6 +567,7 @@ extern "C" {
         show: BOOL,
         token_pid: &mut DWORD,
     ) -> HANDLE;
+    fn LaunchAsDesktopUserWin(cmd: *mut u16, dir: *const u16) -> DWORD;
     fn GetSessionUserTokenWin(
         lphUserToken: LPHANDLE,
         dwSessionId: DWORD,
@@ -4150,17 +4151,40 @@ sc start {app_name}
     }
 }
 
+/// Shaviyani Courts Support: from an elevated installer, starts `cmd` as the signed-in
+/// Windows user (see windows.cc). False when not elevated or when Windows refuses.
+fn run_as_desktop_user(cmd: &str, exe: &str) -> bool {
+    if is_root() || !is_elevated(None).unwrap_or(false) {
+        return false;
+    }
+    let mut wcmd = wide_string(cmd);
+    let dir = Path::new(exe)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let wdir = wide_string(&dir);
+    let err = unsafe { LaunchAsDesktopUserWin(wcmd.as_mut_ptr(), wdir.as_ptr()) };
+    if err != 0 {
+        log::error!("Failed to start as the desktop user, error {}", err);
+    }
+    err == 0
+}
+
 fn run_after_run_cmds(silent: bool) {
     let (_, _, _, exe) = get_install_info();
     if !silent {
         log::debug!("Spawn new window");
-        allow_err!(std::process::Command::new("cmd")
-            .args(&["/c", "timeout", "/t", "2", "&", &format!("{exe}")])
-            .creation_flags(winapi::um::winbase::CREATE_NO_WINDOW)
-            .spawn());
+        if !run_as_desktop_user(&format!("cmd /c timeout /t 2 & \"{exe}\""), &exe) {
+            allow_err!(std::process::Command::new("cmd")
+                .args(&["/c", "timeout", "/t", "2", "&", &format!("{exe}")])
+                .creation_flags(winapi::um::winbase::CREATE_NO_WINDOW)
+                .spawn());
+        }
     }
     if Config::get_option("stop-service") != "Y" {
-        allow_err!(std::process::Command::new(&exe).arg("--tray").spawn());
+        if !run_as_desktop_user(&format!("\"{exe}\" --tray"), &exe) {
+            allow_err!(std::process::Command::new(&exe).arg("--tray").spawn());
+        }
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
 }
