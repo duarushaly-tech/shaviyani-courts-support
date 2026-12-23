@@ -7,6 +7,9 @@ const SERVER_KEY: &str = "tCUvGIFO6SERVONEXcwBjHvvvS1mYEZQmYPTZcJ3sCU=";
 /// scs-api: mCourts ID sign-in, court PC list and shared address book.
 const API_SERVER: &str = "https://support.mcourts.link";
 const INSTALL_ARG: &str = "--scs-install";
+const SERVICE_ARG: &str = "--scs-service";
+/// Set for the installed app when the downloaded file opens it, so it never does so again.
+const HANDED_OVER_ENV: &str = "SCS_HANDED_OVER";
 
 /// Shaviyani Courts Support version, shown in About, in Windows "Installed apps" and on
 /// support.mcourts.link. Change it with `bash /c/scs/bump.sh X.Y.Z` before each release;
@@ -89,21 +92,49 @@ pub fn is_signed_in() -> bool {
     config::Config::get_option(SIGNED_IN_OPTION) == "Y"
 }
 
-/// Installs the app the first time the downloaded file is opened, instead of showing
-/// an Install button. Windows still asks once for administrator approval (UAC); that
-/// cannot be skipped. Returns true when this process should exit.
+/// Installs the app when the downloaded file is opened, instead of showing an Install
+/// button: also over an older copy, or one whose background service is missing. With a good
+/// copy already there it opens that one. An installed app without its service puts the
+/// service back. Windows still asks for administrator approval (UAC); that cannot be
+/// skipped. Returns true when this process should exit.
 #[cfg(windows)]
 pub fn install_on_first_run(args: &[String]) -> bool {
     use crate::platform::windows as w;
-    if args.first().map(|a| a == INSTALL_ARG).unwrap_or(false) {
-        if let Err(e) = w::install_me(w::get_silent_install_options(None), String::new(), false, false) {
-            log::error!("Install on first run failed: {}", e);
+    match args.first().map(|a| a.as_str()) {
+        Some(INSTALL_ARG) => {
+            if let Err(e) = w::install_me(w::get_silent_install_options(None), String::new(), false, false) {
+                log::error!("Install on first run failed: {}", e);
+                w::open_installed_app();
+            }
+            return true;
         }
-        return true;
+        Some(SERVICE_ARG) => {
+            // Ends this process itself when it succeeds.
+            w::install_service();
+            log::error!("The service could not be installed");
+            w::open_installed_app();
+            return true;
+        }
+        Some(_) => return false,
+        None => {}
     }
-    if !args.is_empty() || config::is_disable_installation() || w::is_installed() {
+    if config::is_disable_installation() || std::env::var_os(HANDED_OVER_ENV).is_some() {
         return false;
     }
-    // If the person declines UAC, keep running as a portable app.
-    matches!(w::elevate(INSTALL_ARG), Ok(true))
+    // Someone may have stopped the service on purpose, in the settings.
+    let service_missing =
+        !w::is_installed_daemon() && config::Config::get_option("stop-service") != "Y";
+    // If the person declines UAC, keep running; the Install card stays as a reminder.
+    if w::is_cur_exe_the_installed() {
+        return service_missing && matches!(w::elevate(SERVICE_ARG), Ok(true));
+    }
+    if !w::is_installed() || service_missing || crate::ui_interface::is_installed_lower_version() {
+        return matches!(w::elevate(INSTALL_ARG), Ok(true));
+    }
+    let (_, _, _, exe) = w::get_install_info();
+    std::process::Command::new(exe)
+        .env(HANDED_OVER_ENV, "1")
+        .env_remove(crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY)
+        .spawn()
+        .is_ok()
 }

@@ -4170,6 +4170,17 @@ fn run_as_desktop_user(cmd: &str, exe: &str) -> bool {
     err == 0
 }
 
+/// After a failed install or repair: opens the installed app, if any, as it is.
+pub fn open_installed_app() {
+    let (_, _, _, exe) = get_install_info();
+    if !is_installed() {
+        return;
+    }
+    if !run_as_desktop_user(&format!("\"{exe}\" --noinstall"), &exe) {
+        allow_err!(std::process::Command::new(&exe).arg("--noinstall").spawn());
+    }
+}
+
 fn run_after_run_cmds(silent: bool) {
     let (_, _, _, exe) = get_install_info();
     if !silent {
