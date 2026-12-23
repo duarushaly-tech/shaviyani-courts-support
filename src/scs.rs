@@ -78,6 +78,17 @@ pub fn apply_builtin_settings() {
     }
 }
 
+/// Set to "Y" by the main window while someone is signed in with mCourts (lib/scs/scs_account.dart).
+/// Anything else, also on a PC where nobody has signed in yet, means signed out.
+const SIGNED_IN_OPTION: &str = "scs-signed-in";
+/// What the person trying to connect sees when this PC is signed out.
+pub const SIGNED_OUT_MSG: &str = "This PC is signed out of mCourts";
+
+/// A signed-out PC takes no connections, whatever password is given.
+pub fn is_signed_in() -> bool {
+    config::Config::get_option(SIGNED_IN_OPTION) == "Y"
+}
+
 /// Installs the app the first time the downloaded file is opened, instead of showing
 /// an Install button. Windows still asks once for administrator approval (UAC); that
 /// cannot be skipped. Returns true when this process should exit.

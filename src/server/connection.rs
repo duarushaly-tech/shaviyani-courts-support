@@ -1263,6 +1263,11 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
+                    if !crate::scs::is_signed_in() {
+                        conn.send_close_reason_no_retry(crate::scs::SIGNED_OUT_MSG).await;
+                        conn.on_close("signed out of mCourts", true).await;
+                        break;
+                    }
                     #[cfg(windows)]
                     conn.portable_check();
                     #[cfg(windows)]
@@ -1613,6 +1618,11 @@ impl Connection<'_> {
 
     async fn on_open(&mut self, addr: SocketAddr) -> bool {
         log::debug!("#{} Connection opened from {}.", self.inner.id, addr);
+        if !crate::scs::is_signed_in() {
+            log::info!("Connection refused: signed out of mCourts");
+            self.send_login_error_before_close(crate::scs::SIGNED_OUT_MSG).await;
+            return false;
+        }
         if !self.check_whitelist(&addr).await {
             return false;
         }

@@ -19,6 +19,9 @@ import 'scs_widgets.dart';
 
 const _op = 'mCourts ID';
 
+/// Read by the background service (src/scs.rs): it refuses connections unless this is 'Y'.
+const _signedInOption = 'scs-signed-in';
+
 /// Opens the sign-in page in Chrome when it is installed, else in the default browser.
 Future<void> _openInChrome(String url) async {
   if (Platform.isWindows) {
@@ -51,7 +54,7 @@ class ScsGate extends StatefulWidget {
 }
 
 class _ScsGateState extends State<ScsGate> {
-  Timer? _poll;
+  Timer? _poll, _tell;
   Worker? _watch;
   bool _waiting = false, _asking = false;
   String _error = '', _url = '';
@@ -61,13 +64,27 @@ class _ScsGateState extends State<ScsGate> {
   void initState() {
     super.initState();
     _watch = ever(gFFI.userModel.userName, (String name) {
+      _tellService();
       if (name.isEmpty) widget.onSignedOut?.call();
     });
+    // Again now and then, in case the service was restarting when it was told.
+    _tellService();
+    _tell = Timer.periodic(const Duration(seconds: 5), (_) => _tellService());
+  }
+
+  void _tellService() {
+    final v = gFFI.userModel.isLogin ? 'Y' : 'N';
+    if (bind.mainGetOptionSync(key: _signedInOption) != v) {
+      unawaited(bind
+          .mainSetOption(key: _signedInOption, value: v)
+          .catchError((e) => debugPrint('signed-in option: $e')));
+    }
   }
 
   @override
   void dispose() {
     _poll?.cancel();
+    _tell?.cancel();
     _watch?.dispose();
     super.dispose();
   }
