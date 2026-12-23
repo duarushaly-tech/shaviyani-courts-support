@@ -6,6 +6,7 @@ import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
+import 'package:flutter_hbb/scs/scs_account.dart';
 import 'package:get/get.dart';
 import 'package:window_manager/window_manager.dart';
 // import 'package:flutter/services.dart';
@@ -20,6 +21,7 @@ class DesktopTabPage extends StatefulWidget {
 
   static void onAddSetting(
       {SettingsTabKey initialPage = SettingsTabKey.general}) {
+    if (!gFFI.userModel.isLogin) return; // sign in first
     try {
       DesktopTabController tabController = Get.find<DesktopTabController>();
       tabController.add(TabInfo(
@@ -39,6 +41,7 @@ class DesktopTabPage extends StatefulWidget {
 
 class _DesktopTabPageState extends State<DesktopTabPage> {
   final tabController = DesktopTabController(tabType: DesktopTabType.main);
+  Worker? _signOutWatch;
 
   _DesktopTabPageState() {
     RemoteCountState.init();
@@ -52,6 +55,13 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
         page: DesktopHomePage(
           key: const ValueKey(kTabLabelHomePage),
         )));
+    // Signed out: only the sign-in screen on the home tab is left.
+    _signOutWatch = ever(gFFI.userModel.userName, (String name) {
+      if (name.isNotEmpty) return;
+      final i = tabController.state.value.tabs
+          .indexWhere((t) => t.key == kTabLabelSettingPage);
+      if (i >= 0) tabController.remove(i);
+    });
     if (bind.isIncomingOnly()) {
       tabController.onSelected = (key) {
         if (key == kTabLabelHomePage) {
@@ -84,6 +94,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
   @override
   void dispose() {
     // HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    _signOutWatch?.dispose();
     Get.delete<DesktopTabController>();
 
     super.dispose();
@@ -96,15 +107,17 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
             backgroundColor: Theme.of(context).colorScheme.background,
             body: DesktopTab(
               controller: tabController,
-              tail: Offstage(
-                offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
+              tail: Obx(() => Offstage(
+                offstage: gFFI.userModel.userName.value.isEmpty ||
+                    bind.isIncomingOnly() ||
+                    bind.isDisableSettings(),
                 child: ActionIcon(
                   message: 'Settings',
                   icon: IconFont.menu,
                   onTap: DesktopTabPage.onAddSetting,
                   isClose: false,
                 ),
-              ),
+              )),
             )));
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget

@@ -13,7 +13,7 @@ const INSTALL_ARG: &str = "--scs-install";
 /// installed PCs update themselves when version.json has a higher one.
 /// The RustDesk base version (crate::VERSION, 1.5.5) is left alone: peers and the
 /// server use it to decide which features the other side supports.
-pub const VERSION: &str = "1.0.4";
+pub const VERSION: &str = "1.1.0";
 
 /// VERSION as one number for comparing releases: 1.2.3 is 10203.
 /// Builds before 1.0.3 compare only this "build" field (they were build 1 and 2).

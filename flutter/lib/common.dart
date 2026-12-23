@@ -2565,6 +2565,12 @@ connectMainDesktop(String id,
     String? connToken,
     bool? isSharedPassword,
     String loginMethod = ''}) async {
+  if (!gFFI.userModel.isLogin) {
+    // Every way to connect (link, command line, other windows) passes here.
+    await windowOnTop(null);
+    showToast('Sign in with mCourts first');
+    return;
+  }
   if (isFileTransfer) {
     await rustDeskWinManager.newFileTransfer(id,
         loginMethod: loginMethod,
