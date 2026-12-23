@@ -1,1 +1,3 @@
 * text=auto
+# Windows runs this one only with its own line endings.
+scs/*.cmd text eol=crlf

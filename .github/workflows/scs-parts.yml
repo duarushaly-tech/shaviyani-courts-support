@@ -1,0 +1,57 @@
+# The two parts of the Windows app that a PC cannot easily make itself, for scs/build-on-pc.ps1:
+# the generated Rust/Flutter bridge and WindowInjection.dll. Run it again (tag parts-2, ... and
+# $PartsTag in the script) when src/flutter_ffi.rs changes.
+name: Shaviyani Courts Support - parts for building on a PC
+
+on:
+  push:
+    tags:
+      - "parts-*"
+
+permissions:
+  contents: write
+
+jobs:
+  generate-bridge:
+    uses: ./.github/workflows/bridge.yml
+    with:
+      use-cache: false
+
+  build-topmost-window:
+    uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
+    with:
+      upload-artifact: true
+      target: windows-2022
+      configuration: Release
+      platform: x64
+      target_version: Windows10
+
+  publish-parts:
+    needs: [generate-bridge, build-topmost-window]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: parts/bridge
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: topmostwindow-artifacts-x64
+          path: parts/window
+      - run: |
+          sha256sum src/flutter_ffi.rs | cut -d' ' -f1 > parts/flutter_ffi.sha256
+          find parts -type f
+          test -n "$(find parts/window -name WindowInjection.dll)"
+          test -f parts/bridge/src/bridge_generated.rs
+          cd parts && zip -qr ../scs-build-parts.zip .
+      - uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Parts for building on a PC (${{ github.ref_name }})
+          prerelease: true
+          files: |
+            scs-build-parts.zip
+            scs/Build Courts Support.cmd
