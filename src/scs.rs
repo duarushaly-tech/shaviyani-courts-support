@@ -16,7 +16,7 @@ const HANDED_OVER_ENV: &str = "SCS_HANDED_OVER";
 /// installed PCs update themselves when version.json has a higher one.
 /// The RustDesk base version (crate::VERSION, 1.5.5) is left alone: peers and the
 /// server use it to decide which features the other side supports.
-pub const VERSION: &str = "1.1.2";
+pub const VERSION: &str = "1.2.0";
 
 /// VERSION as one number for comparing releases: 1.2.3 is 10203.
 /// Builds before 1.0.3 compare only this "build" field (they were build 1 and 2).
@@ -142,7 +142,9 @@ pub fn install_on_first_run(args: &[String]) -> bool {
 const INVITE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Runs in the tray program, which is there also while the app window is closed: shows a
-/// Windows notification for every new invite. A click on it opens the app, where the invite waits.
+/// Windows notification for every new invite and for everyone who wants to connect to this PC.
+/// A click on it opens the app, where it waits. When the server no longer accepts the sign-in,
+/// this PC becomes signed out, also while the app window is closed.
 #[cfg(windows)]
 pub fn watch_invites() {
     std::thread::spawn(|| {
@@ -150,16 +152,33 @@ pub fn watch_invites() {
             log::error!("Notification name not registered: {}", e);
         }
         let mut seen = std::collections::HashSet::<String>::new();
+        let mut ended_token = String::new();
         loop {
             std::thread::sleep(INVITE_CHECK_INTERVAL);
-            match incoming_invites() {
-                Ok(list) => {
-                    for (id, text) in &list {
-                        if !seen.contains(id) {
-                            notify_invite(text);
+            // From the file: the main window, another process, signs in and out.
+            let token = config::LocalConfig::get_option_from_file("access_token");
+            if token.is_empty() || token == ended_token {
+                continue;
+            }
+            match waiting_for_me(&token) {
+                Ok(Some(list)) => {
+                    for w in &list {
+                        if !seen.contains(&w.id) {
+                            notify(w);
                         }
                     }
-                    seen = list.into_iter().map(|(id, _)| id).collect();
+                    seen = list.into_iter().map(|w| w.id).collect();
+                }
+                Ok(None) => {
+                    // Not when someone signed in again meanwhile.
+                    if config::LocalConfig::get_option_from_file("access_token") == token {
+                        log::info!("The mCourts sign-in has ended: this PC is signed out");
+                        if crate::ipc::get_options().get(SIGNED_IN_OPTION).map(|v| v.as_str()) == Some("Y") {
+                            crate::ipc::set_option(SIGNED_IN_OPTION, "N"); // checked again next time
+                        } else {
+                            ended_token = token;
+                        }
+                    }
                 }
                 Err(e) => log::debug!("invites: {}", e),
             }
@@ -167,44 +186,54 @@ pub fn watch_invites() {
     });
 }
 
-/// (invite id, text to show) of the invites waiting for the person signed in here.
 #[cfg(windows)]
-fn incoming_invites() -> hbb_common::ResultType<Vec<(String, String)>> {
-    // From the file: the main window, another process, signs in and out.
-    let token = config::LocalConfig::get_option_from_file("access_token");
-    if token.is_empty() {
-        return Ok(vec![]);
-    }
+struct Waiting {
+    id: String,
+    title: &'static str,
+    text: String,
+}
+
+/// Invites and connect requests for the person signed in here. None: the sign-in has ended.
+#[cfg(windows)]
+fn waiting_for_me(token: &str) -> hbb_common::ResultType<Option<Vec<Waiting>>> {
     let url = format!("{}/api/mc/invites", API_SERVER);
     let resp = crate::hbbs_http::create_http_client_with_url_strict(&url)?
         .get(&url)
         .header("Authorization", format!("Bearer {}", token))
         .timeout(std::time::Duration::from_secs(10))
         .send()?;
+    if resp.status().as_u16() == 401 {
+        return Ok(None);
+    }
     if !resp.status().is_success() {
         hbb_common::bail!("HTTP {}", resp.status());
     }
     let v: serde_json::Value = serde_json::from_str(&resp.text()?)?;
     let field = |i: &serde_json::Value, k: &str| i[k].as_str().unwrap_or_default().to_owned();
-    Ok(v["incoming"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|i| {
-                    let text = format!("{} ({}) invites you to PC {}", field(i, "name"), field(i, "jin"), field(i, "pc"));
-                    (field(i, "id"), text)
-                })
-                .collect()
-        })
-        .unwrap_or_default())
+    let mut list = vec![];
+    for i in v["requests"].as_array().into_iter().flatten() {
+        list.push(Waiting {
+            id: field(i, "id"),
+            title: "Someone wants to connect to this PC",
+            text: format!("{} ({})", field(i, "name"), field(i, "jin")),
+        });
+    }
+    for i in v["incoming"].as_array().into_iter().flatten() {
+        list.push(Waiting {
+            id: field(i, "id"),
+            title: "Remote support invite",
+            text: format!("{} ({}) invites you to PC {}", field(i, "name"), field(i, "jin"), field(i, "pc")),
+        });
+    }
+    Ok(Some(list))
 }
 
 #[cfg(windows)]
-fn notify_invite(text: &str) {
+fn notify(w: &Waiting) {
     use tauri_winrt_notification::{Duration, Sound, Toast};
     let shown = Toast::new(&crate::get_app_name())
-        .title("Remote support invite")
-        .text1(text)
+        .title(w.title)
+        .text1(&w.text)
         .text2("Click to open")
         .sound(Some(Sound::Default))
         .duration(Duration::Long)
@@ -214,7 +243,7 @@ fn notify_invite(text: &str) {
         })
         .show();
     if let Err(e) = shown {
-        log::error!("Invite notification not shown: {}", e);
+        log::error!("Notification not shown: {}", e);
     }
 }
 

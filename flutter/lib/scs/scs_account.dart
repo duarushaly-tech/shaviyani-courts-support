@@ -1,5 +1,5 @@
 // Shaviyani Courts Support: the app works only after signing in with mCourts ID, and a
-// signed-in person can invite another mCourts user to their PC.
+// signed-in person can invite another mCourts user to their PC, or ask to connect to theirs.
 // Server side: scs-api (/api/oidc/*, /api/mc/*).
 
 import 'dart:async';
@@ -190,6 +190,13 @@ class _ScsInvitesState extends State<ScsInvites> {
   bool _loading = false;
   final _seen = <String>{};
   List<ScsInvite> _incoming = [], _sent = [];
+  List<ScsRequest> _requests = [], _asked = [];
+
+  /// Requests asked from this window: it connects by itself once they are allowed.
+  final _mine = <String>{};
+
+  /// Open invites from this window, with the one-time password the server holds for them.
+  final _passwords = <String, String>{};
 
   @override
   void initState() {
@@ -239,14 +246,29 @@ class _ScsInvitesState extends State<ScsInvites> {
       List<ScsInvite> read(String k) => ((d[k] as List?) ?? [])
           .map((e) => ScsInvite.fromJson(e as Map<String, dynamic>))
           .toList();
+      List<ScsRequest> readRequests(String k) => ((d[k] as List?) ?? [])
+          .map((e) => ScsRequest.fromJson(e as Map<String, dynamic>))
+          .toList();
       final incoming = read('incoming'), sent = read('sent');
+      final requests = readRequests('requests'), asked = readRequests('asked');
       if (!mounted) return;
       setState(() {
         _incoming = incoming;
         _sent = sent;
+        _requests = requests;
+        _asked = asked;
       });
-      final fresh = incoming.where((i) => _seen.add(i.id)).isNotEmpty;
-      if (fresh) await windowOnTop(null);
+      // toList: every new one is noted, not only the first.
+      final fresh = [...incoming.map((i) => i.id), ...requests.map((r) => r.id)]
+          .where(_seen.add)
+          .toList();
+      if (fresh.isNotEmpty) await windowOnTop(null);
+      for (final r in asked) {
+        if (r.state == 'allowed' && _mine.remove(r.id)) {
+          await _take(r).catchError((e) => showToast('$e'));
+        }
+      }
+      await _renewPasswords(sent);
     } catch (e) {
       debugPrint('invites: $e');
     } finally {
@@ -261,27 +283,71 @@ class _ScsInvitesState extends State<ScsInvites> {
         .toList();
   }
 
-  Future<void> _invite(ScsPerson p) async {
+  /// The one-time password of this PC changes after every connection: an invite that is still
+  /// open gets the new one, else the invited person would be asked for a password.
+  Future<void> _renewPasswords(List<ScsInvite> sent) async {
+    _passwords.removeWhere((id, _) => !sent.any((i) => i.id == id));
+    for (final id in _passwords.keys.toList()) {
+      final pc = await _thisPc();
+      if (pc['password'] == _passwords[id]) continue;
+      await _call('invites/$id/password', body: pc);
+      _passwords[id] = pc['password']!;
+    }
+  }
+
+  Future<Map<String, String>> _thisPc() async {
     final m = gFFI.serverModel;
     // Without a usable one-time password this PC asks its user to accept the connection.
     final oneTime = m.approveMode != 'click' &&
         m.verificationMethod != kUsePermanentPassword;
-    await _call('invites', body: {
-      'to': p.id,
+    return {
       'id': await bind.mainGetMyId(),
       'uuid': await bind.mainGetUuid(),
       'pc': Platform.localHostname,
       'password': oneTime ? await bind.mainGetTemporaryPassword() : '',
-    });
+    };
+  }
+
+  Future<void> _invite(ScsPerson p) async {
+    final pc = await _thisPc();
+    // "?send": the app keeps answers by address, and the list is read from the same path.
+    final d = await _call('invites?send=1', body: {...pc, 'to': p.id});
+    _passwords['${d['id']}'] = pc['password']!;
     await _refresh();
   }
 
-  Future<void> _accept(ScsInvite i) async {
-    final d = await _call('invites/${i.id}/accept', body: {});
+  Future<void> _ask(ScsPerson p) async {
+    final d = await _call('requests', body: {'to': p.id});
+    _mine.add('${d['id']}');
+    await _refresh();
+  }
+
+  Future<void> _allow(ScsRequest r) async {
+    await _call('requests/${r.id}/allow', body: await _thisPc());
+    await _refresh();
+  }
+
+  Future<void> _take(ScsRequest r) async {
+    _mine.remove(r.id);
+    final d = await _call('requests/${r.id}/take', body: {});
+    if (mounted) setState(() => _asked.removeWhere((a) => a.id == r.id));
+    await _connectTo(d);
+  }
+
+  Future<void> _cancelRequest(ScsRequest r) async {
+    await _call('requests/${r.id}/cancel', body: {});
+    await _refresh();
+  }
+
+  Future<void> _connectTo(Map<String, dynamic> d) async {
     final password = '${d['password'] ?? ''}';
     if (mounted)
       await connect(context, '${d['id']}',
           password: password.isEmpty ? null : password);
+  }
+
+  Future<void> _accept(ScsInvite i) async {
+    await _connectTo(await _call('invites/${i.id}/accept', body: {}));
     await _refresh();
   }
 
@@ -294,8 +360,14 @@ class _ScsInvitesState extends State<ScsInvites> {
   Widget build(BuildContext context) => ScsInvitePanel(
       incoming: _incoming,
       sent: _sent,
+      requests: _requests,
+      asked: _asked,
       search: _search,
       invite: _invite,
+      ask: _ask,
       accept: _accept,
-      cancel: _cancel);
+      cancel: _cancel,
+      allow: _allow,
+      take: _take,
+      cancelRequest: _cancelRequest);
 }

@@ -9,12 +9,17 @@ const kScsTeal = Color(0xFF0D7377);
 
 class ScsPerson {
   final String id, jin, name, court;
-  const ScsPerson(this.id, this.jin, this.name, this.court);
+
+  /// Signed in to the app on some PC right now.
+  final bool online;
+  const ScsPerson(this.id, this.jin, this.name, this.court,
+      {this.online = false});
   factory ScsPerson.fromJson(Map<String, dynamic> j) => ScsPerson(
       '${j['id'] ?? ''}',
       '${j['jin'] ?? ''}',
       '${j['name'] ?? ''}',
-      '${j['court'] ?? ''}');
+      '${j['court'] ?? ''}',
+      online: j['online'] == true);
 }
 
 class ScsInvite {
@@ -27,10 +32,29 @@ class ScsInvite {
       '${j['jin'] ?? ''}',
       '${j['pc'] ?? ''}',
       (j['seconds'] as num?)?.toInt() ?? 0);
-  String get left => seconds >= 60
-      ? '${(seconds / 60).ceil()} min left'
-      : 'less than 1 min left';
+  String get left => _left(seconds);
 }
+
+/// Someone asks to connect to a person's PC: seen by the person asked, and by the one asking.
+class ScsRequest {
+  final String id, name, jin;
+
+  /// waiting, allowed or declined
+  final String state;
+  final int seconds;
+  const ScsRequest(this.id, this.name, this.jin, this.state, this.seconds);
+  factory ScsRequest.fromJson(Map<String, dynamic> j) => ScsRequest(
+      '${j['id'] ?? ''}',
+      '${j['name'] ?? ''}',
+      '${j['jin'] ?? ''}',
+      '${j['state'] ?? 'waiting'}',
+      (j['seconds'] as num?)?.toInt() ?? 0);
+  String get left => _left(seconds);
+}
+
+String _left(int seconds) => seconds >= 60
+    ? '${(seconds / 60).ceil()} min left'
+    : 'less than 1 min left';
 
 ButtonStyle _teal() => ElevatedButton.styleFrom(
     backgroundColor: kScsTeal,
@@ -112,20 +136,30 @@ class ScsSignInView extends StatelessWidget {
   }
 }
 
-/// Invites to me, the invite I sent, and the live search for whom to invite.
+/// Invites and connect requests to me and from me, and the live search for a person.
 class ScsInvitePanel extends StatefulWidget {
   final List<ScsInvite> incoming, sent;
+
+  /// People who want to connect to this PC, and people I asked.
+  final List<ScsRequest> requests, asked;
   final Future<List<ScsPerson>> Function(String q) search;
-  final Future<void> Function(ScsPerson p) invite;
+  final Future<void> Function(ScsPerson p) invite, ask;
   final Future<void> Function(ScsInvite i) accept, cancel;
+  final Future<void> Function(ScsRequest r) allow, take, cancelRequest;
   const ScsInvitePanel(
       {Key? key,
       required this.incoming,
       required this.sent,
+      required this.requests,
+      required this.asked,
       required this.search,
       required this.invite,
+      required this.ask,
       required this.accept,
-      required this.cancel})
+      required this.cancel,
+      required this.allow,
+      required this.take,
+      required this.cancelRequest})
       : super(key: key);
 
   @override
@@ -232,6 +266,47 @@ class _ScsInvitePanelState extends State<ScsInvitePanel> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
+          for (final r in widget.requests)
+            _card(
+                strong: true,
+                Row(children: [
+                  Expanded(
+                      child: _twoLines('${r.name} wants to connect to this PC',
+                          '${r.jin} · ${r.left}')),
+                  TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _run(() => widget.cancelRequest(r)),
+                      child: const Text('Decline')),
+                  const SizedBox(width: 6),
+                  ElevatedButton(
+                      style: _teal(),
+                      onPressed:
+                          _busy ? null : () => _run(() => widget.allow(r)),
+                      child: const Text('Allow')),
+                ])),
+          for (final r in widget.asked)
+            _card(Row(children: [
+              Expanded(
+                  child: _twoLines(
+                      r.state == 'declined'
+                          ? '${r.name} declined'
+                          : r.state == 'allowed'
+                              ? '${r.name} allowed you to connect'
+                              : 'Waiting for ${r.name} to allow you',
+                      r.state == 'declined' ? r.jin : '${r.jin} · ${r.left}')),
+              TextButton(
+                  onPressed:
+                      _busy ? null : () => _run(() => widget.cancelRequest(r)),
+                  child: Text(r.state == 'declined' ? 'Close' : 'Cancel')),
+              if (r.state == 'allowed') ...[
+                const SizedBox(width: 6),
+                ElevatedButton(
+                    style: _teal(),
+                    onPressed: _busy ? null : () => _run(() => widget.take(r)),
+                    child: const Text('Connect')),
+              ],
+            ])),
           for (final i in widget.incoming)
             _card(
                 strong: true,
@@ -259,7 +334,7 @@ class _ScsInvitePanelState extends State<ScsInvitePanel> {
                   onPressed: _busy ? null : () => _run(() => widget.cancel(i)),
                   child: const Text('Cancel invite')),
             ])),
-          const Text('Invite someone to this PC',
+          const Text('Connect to a person, or invite them to this PC',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           TextField(
@@ -311,14 +386,23 @@ class _ScsInvitePanelState extends State<ScsInvitePanel> {
                       Expanded(
                           child: _twoLines(
                               p.name,
-                              p.court.isEmpty
-                                  ? p.jin
-                                  : '${p.jin} · ${p.court}')),
+                              [
+                                p.jin,
+                                if (p.court.isNotEmpty) p.court,
+                                if (p.online) 'Online'
+                              ].join(' · '))),
                       TextButton(
                           onPressed: _busy
                               ? null
                               : () => _run(() => widget.invite(p), clear: true),
                           child: const Text('Invite')),
+                      const SizedBox(width: 6),
+                      ElevatedButton(
+                          style: _teal(),
+                          onPressed: _busy
+                              ? null
+                              : () => _run(() => widget.ask(p), clear: true),
+                          child: const Text('Connect')),
                     ]),
                   );
                 },

@@ -4,6 +4,25 @@ import 'package:flutter_test/flutter_test.dart';
 
 Widget _app(Widget w) => MaterialApp(home: Scaffold(body: Padding(padding: const EdgeInsets.all(16), child: w)));
 
+ScsInvitePanel _panel({
+  List<ScsInvite> incoming = const [],
+  List<ScsInvite> sent = const [],
+  List<ScsRequest> requests = const [],
+  List<ScsRequest> asked = const [],
+  Future<List<ScsPerson>> Function(String)? search,
+  void Function(String what, String id)? on,
+}) {
+  Future<void> Function(ScsPerson) p(String w) => (x) async => on?.call(w, x.id);
+  Future<void> Function(ScsInvite) i(String w) => (x) async => on?.call(w, x.id);
+  Future<void> Function(ScsRequest) r(String w) => (x) async => on?.call(w, x.id);
+  return ScsInvitePanel(
+      incoming: incoming, sent: sent, requests: requests, asked: asked,
+      search: search ?? (_) async => [],
+      invite: p('invite'), ask: p('ask'),
+      accept: i('accept'), cancel: i('cancel'),
+      allow: r('allow'), take: r('take'), cancelRequest: r('cancelRequest'));
+}
+
 void main() {
   testWidgets('sign-in screen: continue, then waiting with cancel', (t) async {
     var go = 0, stop = 0;
@@ -21,17 +40,13 @@ void main() {
 
   testWidgets('live search asks once after typing stops, and invites', (t) async {
     final asked = <String>[];
-    ScsPerson? invited;
-    await t.pumpWidget(_app(ScsInvitePanel(
-      incoming: const [],
-      sent: const [],
+    final done = <String>[];
+    await t.pumpWidget(_app(_panel(
+      on: (w, id) => done.add('$w $id'),
       search: (q) async {
         asked.add(q);
-        return const [ScsPerson('u2', 'JIN2', 'Helper Person', 'Milandhoo Court')];
+        return const [ScsPerson('u2', 'JIN2', 'Helper Person', 'Milandhoo Court', online: true)];
       },
-      invite: (p) async => invited = p,
-      accept: (_) async {},
-      cancel: (_) async {},
     )));
     await t.enterText(find.byType(TextField), 'h');
     await t.pump(const Duration(milliseconds: 400));
@@ -41,15 +56,21 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     await t.pump();
     expect(asked, ['hel']);
-    expect(find.text('JIN2 · Milandhoo Court'), findsOneWidget);
+    expect(find.text('JIN2 · Milandhoo Court · Online'), findsOneWidget);
     await t.tap(find.text('Invite'));
     await t.pump();
-    expect(invited?.id, 'u2');
+    expect(done, ['invite u2']);
     expect(find.text('Helper Person'), findsNothing); // list closed again
+    await t.enterText(find.byType(TextField), 'help');
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pump();
+    await t.tap(find.text('Connect'));
+    await t.pump();
+    expect(done, ['invite u2', 'ask u2']);
   });
 
   testWidgets('an older, slower search never replaces the newer one; errors are shown', (t) async {
-    await t.pumpWidget(_app(ScsInvitePanel(
+    await t.pumpWidget(_app(_panel(
       incoming: const [ScsInvite('a', 'Owner With A Very Long Name That Does Not Fit On One Line At All', 'JIN1', 'PC-1', 500)],
       sent: const [ScsInvite('b', 'Other', 'JIN3', 'PC-2', 30)],
       search: (q) async {
@@ -57,9 +78,6 @@ void main() {
         if (q == 'bad') throw 'Search is not available now';
         return [ScsPerson(q, q, 'found $q', '')];
       },
-      invite: (_) async {},
-      accept: (_) async {},
-      cancel: (_) async {},
     )));
     expect(find.text('Connect'), findsOneWidget);
     expect(find.text('JIN3 · less than 1 min left'), findsOneWidget);
@@ -74,5 +92,29 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     await t.pump();
     expect(find.text('Search is not available now'), findsOneWidget);
+  });
+
+  testWidgets('connect requests: allow or decline mine; waiting, allowed and declined ones I sent', (t) async {
+    final done = <String>[];
+    void on(String w, String id) => done.add('$w $id');
+    await t.pumpWidget(_app(_panel(on: on, requests: const [ScsRequest('r1', 'Asker', 'JIN1', 'waiting', 500)])));
+    expect(find.text('Asker wants to connect to this PC'), findsOneWidget);
+    await t.tap(find.text('Allow'));
+    await t.pump();
+    await t.tap(find.text('Decline'));
+    await t.pump();
+    expect(done, ['allow r1', 'cancelRequest r1']);
+    done.clear();
+    await t.pumpWidget(_app(_panel(on: on, asked: const [ScsRequest('r2', 'Clerk', 'JIN2', 'waiting', 500)])));
+    expect(find.text('Waiting for Clerk to allow you'), findsOneWidget);
+    expect(find.text('Connect'), findsNothing);
+    await t.pumpWidget(_app(_panel(on: on, asked: const [ScsRequest('r2', 'Clerk', 'JIN2', 'allowed', 100)])));
+    await t.tap(find.text('Connect'));
+    await t.pump();
+    await t.pumpWidget(_app(_panel(on: on, asked: const [ScsRequest('r2', 'Clerk', 'JIN2', 'declined', 50)])));
+    expect(find.text('Clerk declined'), findsOneWidget);
+    await t.tap(find.text('Close'));
+    await t.pump();
+    expect(done, ['take r2', 'cancelRequest r2']);
   });
 }
