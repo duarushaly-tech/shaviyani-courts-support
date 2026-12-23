@@ -16,7 +16,7 @@ const HANDED_OVER_ENV: &str = "SCS_HANDED_OVER";
 /// installed PCs update themselves when version.json has a higher one.
 /// The RustDesk base version (crate::VERSION, 1.5.5) is left alone: peers and the
 /// server use it to decide which features the other side supports.
-pub const VERSION: &str = "1.1.0";
+pub const VERSION: &str = "1.1.1";
 
 /// VERSION as one number for comparing releases: 1.2.3 is 10203.
 /// Builds before 1.0.3 compare only this "build" field (they were build 1 and 2).
@@ -27,7 +27,7 @@ pub fn build_number(version: &str) -> u64 {
 const RELEASE_INFO_URL: &str = "https://support.mcourts.link/version.json";
 const DOWNLOAD_URL: &str = "https://support.mcourts.link/download";
 /// How often the installed service looks for a new release.
-pub const UPDATE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(4 * 60 * 60);
+pub const UPDATE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// A release newer than this build, as published in version.json.
 pub struct Release {
