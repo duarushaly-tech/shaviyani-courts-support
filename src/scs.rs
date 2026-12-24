@@ -16,7 +16,7 @@ const HANDED_OVER_ENV: &str = "SCS_HANDED_OVER";
 /// installed PCs update themselves when version.json has a higher one.
 /// The RustDesk base version (crate::VERSION, 1.5.5) is left alone: peers and the
 /// server use it to decide which features the other side supports.
-pub const VERSION: &str = "1.2.0";
+pub const VERSION: &str = "1.3.0";
 
 /// VERSION as one number for comparing releases: 1.2.3 is 10203.
 /// Builds before 1.0.3 compare only this "build" field (they were build 1 and 2).
@@ -139,12 +139,16 @@ pub fn install_on_first_run(args: &[String]) -> bool {
         .is_ok()
 }
 
+/// While nobody is signed in, the tray opens the app: soon after Windows starts, then this often.
+#[cfg(windows)]
+const SIGN_IN_REMINDER: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 const INVITE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Runs in the tray program, which is there also while the app window is closed: shows a
 /// Windows notification for every new invite and for everyone who wants to connect to this PC.
 /// A click on it opens the app, where it waits. When the server no longer accepts the sign-in,
-/// this PC becomes signed out, also while the app window is closed.
+/// this PC becomes signed out, also while the app window is closed. While signed out it opens
+/// the app now and then: there the sign-in of SFS or MEMS is taken over, or the person signs in.
 #[cfg(windows)]
 pub fn watch_invites() {
     std::thread::spawn(|| {
@@ -153,13 +157,21 @@ pub fn watch_invites() {
         }
         let mut seen = std::collections::HashSet::<String>::new();
         let mut ended_token = String::new();
+        let mut remind_at = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             std::thread::sleep(INVITE_CHECK_INTERVAL);
             // From the file: the main window, another process, signs in and out.
             let token = config::LocalConfig::get_option_from_file("access_token");
             if token.is_empty() || token == ended_token {
+                if std::time::Instant::now() >= remind_at {
+                    remind_at = std::time::Instant::now() + SIGN_IN_REMINDER;
+                    if let Err(e) = crate::run_me::<&str>(vec![]) {
+                        log::error!("The app did not open for signing in: {}", e);
+                    }
+                }
                 continue;
             }
+            remind_at = std::time::Instant::now() + SIGN_IN_REMINDER;
             match waiting_for_me(&token) {
                 Ok(Some(list)) => {
                     for w in &list {

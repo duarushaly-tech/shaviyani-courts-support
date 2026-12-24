@@ -15,6 +15,7 @@ import 'package:flutter_hbb/utils/http_service.dart' as http;
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'scs_handoff.dart';
 import 'scs_widgets.dart';
 
 const _op = 'mCourts ID';
@@ -54,7 +55,10 @@ class ScsGate extends StatefulWidget {
 }
 
 class _ScsGateState extends State<ScsGate> {
-  Timer? _poll, _tell;
+  Timer? _poll, _tell, _take;
+  final _handoff = ScsHandoff.forThisUser();
+  bool _taking = false;
+  DateTime _takeAfter = DateTime(0);
   Worker? _watch;
   bool _waiting = false, _asking = false;
   String _error = '', _url = '';
@@ -70,6 +74,52 @@ class _ScsGateState extends State<ScsGate> {
     // Again now and then, in case the service was restarting when it was told.
     _tellService();
     _tell = Timer.periodic(const Duration(seconds: 5), (_) => _tellService());
+    if (_handoff != null) {
+      _take = Timer.periodic(
+          const Duration(seconds: 2), (_) => _takeSignIn(_handoff!));
+    }
+  }
+
+  /// Signed in to SFS or MEMS on this PC: that sign-in is used, nothing to type. Not after
+  /// someone signed out in this window; the next time the app opens it is.
+  Future<void> _takeSignIn(ScsHandoff handoff) async {
+    if (_taking || _waiting || DateTime.now().isBefore(_takeAfter)) return;
+    _taking = true;
+    try {
+      if (gFFI.userModel.isLogin || gFFI.userModel.signedOutHere) {
+        await handoff.stop();
+        return;
+      }
+      final code = await handoff.poll();
+      if (code == null) return;
+      _takeAfter = DateTime.now().add(const Duration(seconds: 20)); // when it fails
+      final resp = await http.post(
+          Uri.parse('${await bind.mainGetApiServer()}/api/mc/handoff/redeem'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'code': code,
+            'id': await bind.mainGetMyId(),
+            'uuid': await bind.mainGetUuid(),
+          }));
+      if (resp.statusCode != 200) {
+        debugPrint('handoff: HTTP ${resp.statusCode}');
+        return;
+      }
+      final body =
+          jsonDecode(decode_http_response(resp)) as Map<String, dynamic>;
+      final token = '${body['access_token'] ?? ''}';
+      if (token.isEmpty || gFFI.userModel.isLogin) return;
+      unawaited(bind.mainAccountAuthCancel());
+      _stop('');
+      await bind.mainSetLocalOption(key: 'access_token', value: token);
+      gFFI.userModel.getLoginResponseFromAuthBody(body);
+      await handoff.stop();
+      await UserModel.updateOtherModels();
+    } catch (e) {
+      debugPrint('handoff: $e');
+    } finally {
+      _taking = false;
+    }
   }
 
   void _tellService() {
@@ -85,6 +135,7 @@ class _ScsGateState extends State<ScsGate> {
   void dispose() {
     _poll?.cancel();
     _tell?.cancel();
+    _take?.cancel();
     _watch?.dispose();
     super.dispose();
   }

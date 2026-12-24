@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/scs/scs_handoff.dart';
 import 'package:flutter_hbb/scs/scs_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -116,5 +119,25 @@ void main() {
     await t.tap(find.text('Close'));
     await t.pump();
     expect(done, ['take r2', 'cancelRequest r2']);
+  });
+
+  test('sign-in from SFS or MEMS: asks, reads a code once, ignores old and odd ones', () async {
+    final dir = await Directory.systemTemp.createTemp('scs');
+    final h = ScsHandoff(Directory('${dir.path}/offer'));
+    File f(String n) => File('${dir.path}/offer/$n');
+    expect(await h.poll(), null);
+    expect(f('need.txt').existsSync(), true);
+    final code = 'a' * 43;
+    f('signin.txt').writeAsStringSync('$code\n');
+    expect(await h.poll(), code);
+    expect(await h.poll(), null);
+    f('signin.txt').writeAsStringSync('not a code');
+    expect(await h.poll(), null);
+    f('signin.txt').writeAsStringSync(code);
+    f('signin.txt').setLastModifiedSync(DateTime.now().subtract(const Duration(minutes: 5)));
+    expect(await h.poll(), null);
+    await h.stop();
+    expect(f('need.txt').existsSync(), false);
+    await dir.delete(recursive: true);
   });
 }

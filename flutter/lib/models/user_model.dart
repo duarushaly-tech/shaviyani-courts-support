@@ -24,6 +24,9 @@ class UserModel {
   // connectivity failure; netWorkErrorWidget hides the network tip then.
   final RxBool networkErrorFromServer = false.obs;
   bool get isLogin => userName.isNotEmpty;
+
+  /// Someone pressed "sign out" in this window (lib/scs/scs_account.dart).
+  bool signedOutHere = false;
   String get displayNameOrUserName =>
       displayName.value.trim().isEmpty ? userName.value : displayName.value;
   String get accountLabelWithHandle {
@@ -168,6 +171,7 @@ class UserModel {
   }
 
   Future<void> logOut({String? apiServer}) async {
+    signedOutHere = true;
     final tag = gFFI.dialogManager.showLoading(translate('Waiting'));
     try {
       final url = apiServer ?? await bind.mainGetApiServer();
@@ -228,6 +232,7 @@ class UserModel {
     final isLogInDone = loginResponse.type == HttpType.kAuthResTypeToken &&
         loginResponse.access_token != null;
     if (isLogInDone && loginResponse.user != null) {
+      signedOutHere = false;
       _parseAndUpdateUser(loginResponse.user!);
     }
 
