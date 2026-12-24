@@ -16,7 +16,7 @@ const HANDED_OVER_ENV: &str = "SCS_HANDED_OVER";
 /// installed PCs update themselves when version.json has a higher one.
 /// The RustDesk base version (crate::VERSION, 1.5.5) is left alone: peers and the
 /// server use it to decide which features the other side supports.
-pub const VERSION: &str = "1.3.0";
+pub const VERSION: &str = "1.4.0";
 
 /// VERSION as one number for comparing releases: 1.2.3 is 10203.
 /// Builds before 1.0.3 compare only this "build" field (they were build 1 and 2).
@@ -158,9 +158,12 @@ pub fn watch_invites() {
         let mut seen = std::collections::HashSet::<String>::new();
         let mut ended_token = String::new();
         let mut remind_at = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut told_sfs = String::new();
         loop {
-            std::thread::sleep(INVITE_CHECK_INTERVAL);
             // From the file: the main window, another process, signs in and out.
+            let token = config::LocalConfig::get_option_from_file("access_token");
+            tell_sfs(!token.is_empty() && token != ended_token, &mut told_sfs);
+            std::thread::sleep(INVITE_CHECK_INTERVAL);
             let token = config::LocalConfig::get_option_from_file("access_token");
             if token.is_empty() || token == ended_token {
                 if std::time::Instant::now() >= remind_at {
@@ -196,6 +199,102 @@ pub fn watch_invites() {
             }
         }
     });
+}
+
+/// People connected to this PC now (counted in tray.rs).
+#[cfg(windows)]
+pub static SESSIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// For the "Remote support" part of the SFS app (SupportState.cs there): who is signed in here and
+/// how many people are connected. Written when it changes; that this app runs at all SFS sees from
+/// the tray's own mutex.
+#[cfg(windows)]
+fn tell_sfs(signed_in: bool, told: &mut String) {
+    let user: serde_json::Value = if signed_in {
+        serde_json::from_str(&config::LocalConfig::get_option_from_file("user_info")).unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    let field = |k: &str| user[k].as_str().unwrap_or_default().to_owned();
+    let state = serde_json::json!({
+        "signed_in": signed_in,
+        "name": field("display_name"),
+        "jin": field("name"),
+        "sessions": SESSIONS.load(std::sync::atomic::Ordering::Relaxed),
+    })
+    .to_string();
+    if state == *told {
+        return;
+    }
+    let Some(dir) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir).join("ShaviyaniCourtsSupport-offer");
+    let tmp = dir.join("state.json.tmp");
+    let written = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(&tmp, &state))
+        .and_then(|_| std::fs::rename(&tmp, dir.join("state.json")));
+    match written {
+        Ok(_) => *told = state,
+        Err(e) => log::error!("State for SFS not written: {}", e),
+    }
+}
+
+/// One icon beside the clock: while the SFS app shows this app in its own icon and window (it then
+/// holds the mutex below), ours is hidden. Without SFS, or with an SFS from before 2.6.0, ours stays.
+#[cfg(windows)]
+pub struct SfsIcon {
+    next: std::time::Instant,
+    gone_since: std::time::Instant,
+    shown: bool,
+}
+
+#[cfg(windows)]
+impl SfsIcon {
+    /// SFS is away for a moment when it updates itself, and starts later than we do with Windows.
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+    const EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+    pub fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self { next: now, gone_since: now, shown: false }
+    }
+
+    /// Whether our icon should be there now; None: nothing to do. Hiding is repeated, because
+    /// Windows brings the icon back when its taskbar restarts.
+    pub fn check(&mut self) -> Option<bool> {
+        let now = std::time::Instant::now();
+        if now < self.next {
+            return None;
+        }
+        self.next = now + Self::EVERY;
+        if Self::sfs_shows_us() {
+            self.gone_since = now;
+            self.shown = false;
+            return Some(false);
+        }
+        // Shown once, or it would be added again and again.
+        if self.shown || now.duration_since(self.gone_since) < Self::WAIT {
+            return None;
+        }
+        self.shown = true;
+        Some(true)
+    }
+
+    fn sfs_shows_us() -> bool {
+        use winapi::um::{
+            errhandlingapi::GetLastError, handleapi::CloseHandle, synchapi::OpenMutexW, winnt::SYNCHRONIZE,
+        };
+        let name: Vec<u16> = "Local\\mcourts-sfs-support\0".encode_utf16().collect();
+        unsafe {
+            let h = OpenMutexW(SYNCHRONIZE, 0, name.as_ptr());
+            if h.is_null() {
+                return GetLastError() == winapi::shared::winerror::ERROR_ACCESS_DENIED;
+            }
+            CloseHandle(h);
+            true
+        }
+    }
 }
 
 #[cfg(windows)]

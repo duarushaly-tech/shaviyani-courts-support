@@ -137,6 +137,8 @@ fn make_tray() -> hbb_common::ResultType<()> {
     });
     #[cfg(windows)]
     let mut last_click = std::time::Instant::now();
+    #[cfg(windows)]
+    let mut sfs_icon = crate::scs::SfsIcon::new();
     #[cfg(target_os = "macos")]
     {
         use tao::platform::macos::EventLoopExtMacOS;
@@ -172,7 +174,12 @@ fn make_tray() -> hbb_common::ResultType<()> {
             }
             let tray = builder.build();
             match tray {
-                Ok(tray) => _tray_icon = Arc::new(Mutex::new(Some(tray))),
+                Ok(mut tray) => {
+                    // Shown a little later when the SFS app does not show us in its icon.
+                    #[cfg(windows)]
+                    tray.set_visible(false).ok();
+                    _tray_icon = Arc::new(Mutex::new(Some(tray)))
+                }
                 Err(err) => {
                     log::error!("Failed to create tray icon: {}", err);
                 }
@@ -186,6 +193,13 @@ fn make_tray() -> hbb_common::ResultType<()> {
 
                 let rl = CFRunLoopGetMain();
                 CFRunLoopWakeUp(rl);
+            }
+        }
+
+        #[cfg(windows)]
+        if let Some(visible) = sfs_icon.check() {
+            if let Some(t) = _tray_icon.lock().unwrap().as_mut() {
+                t.set_visible(visible).ok();
             }
         }
 
@@ -252,6 +266,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
         if let Ok(data) = ipc_receiver.try_recv() {
             match data {
                 Data::ControlledSessionCount(count) => {
+                    crate::scs::SESSIONS.store(count, std::sync::atomic::Ordering::Relaxed);
                     _tray_icon
                         .lock()
                         .unwrap()
