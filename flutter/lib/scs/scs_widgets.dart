@@ -12,14 +12,140 @@ class ScsPerson {
 
   /// Signed in to the app on some PC right now.
   final bool online;
+
+  /// online or offline: has the app. signed_out, removed or none: cannot be reached with it.
+  final String app;
+
+  /// When their app was last there, in seconds since 1970; 0: never.
+  final int seen;
   const ScsPerson(this.id, this.jin, this.name, this.court,
-      {this.online = false});
+      {this.online = false, this.app = 'offline', this.seen = 0});
+  bool get reachable => online || app == 'online' || app == 'offline';
+  String get state => online ? 'Online' : scsAppState(app, seen);
   factory ScsPerson.fromJson(Map<String, dynamic> j) => ScsPerson(
       '${j['id'] ?? ''}',
       '${j['jin'] ?? ''}',
       '${j['name'] ?? ''}',
       '${j['court'] ?? ''}',
-      online: j['online'] == true);
+      online: j['online'] == true,
+      app: '${j['app'] ?? 'offline'}',
+      seen: (j['seen'] as num?)?.toInt() ?? 0);
+}
+
+/// Whether someone has the app, in words.
+String scsAppState(String app, int seen, {DateTime? now}) {
+  switch (app) {
+    case 'online':
+      return 'Online';
+    case 'signed_out':
+      return 'Not signed in to the app';
+    case 'removed':
+      return 'App uninstalled';
+    case 'none':
+      return 'App not installed';
+  }
+  if (seen <= 0) return 'Offline';
+  final ago = (now ?? DateTime.now())
+      .difference(DateTime.fromMillisecondsSinceEpoch(seen * 1000));
+  if (ago.inMinutes < 2) return 'Offline';
+  if (ago.inHours < 1) return 'Offline, seen ${ago.inMinutes} min ago';
+  if (ago.inDays < 1) return 'Offline, seen ${ago.inHours} h ago';
+  return 'Offline, seen ${ago.inDays} day${ago.inDays == 1 ? '' : 's'} ago';
+}
+
+/// One person and PC in the list for IT staff.
+class ScsInstall {
+  final String name, jin, pc, state;
+  final int seen;
+  const ScsInstall(this.name, this.jin, this.pc, this.state, this.seen);
+  factory ScsInstall.fromJson(Map<String, dynamic> j) => ScsInstall(
+      '${j['name'] ?? ''}',
+      '${j['jin'] ?? ''}',
+      '${j['pc'] ?? ''}',
+      '${j['state'] ?? ''}',
+      (j['seen'] as num?)?.toInt() ?? 0);
+}
+
+Color _stateColor(String app) => app == 'online'
+    ? Colors.green
+    : app == 'offline'
+        ? Colors.grey
+        : Colors.red;
+
+/// For IT staff: who has the app, who removed it, and which PCs with SFS are without it.
+class ScsInstallsView extends StatefulWidget {
+  final List<ScsInstall> installs;
+  const ScsInstallsView({Key? key, required this.installs}) : super(key: key);
+
+  @override
+  State<ScsInstallsView> createState() => _ScsInstallsViewState();
+}
+
+class _ScsInstallsViewState extends State<ScsInstallsView> {
+  String _q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final soft = Theme.of(context).textTheme.bodySmall?.color?.withOpacity(0.7);
+    final all = widget.installs;
+    final have =
+        all.where((i) => i.state == 'online' || i.state == 'offline').length;
+    final q = _q.trim().toLowerCase();
+    final rows = all
+        .where((i) =>
+            q.isEmpty || '${i.name} ${i.jin} ${i.pc}'.toLowerCase().contains(q))
+        .toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(
+          '$have with the app, ${all.where((i) => i.state == 'online').length} online now, ${all.length - have} without it',
+          style: TextStyle(color: soft, fontSize: 13)),
+      const SizedBox(height: 8),
+      TextField(
+          onChanged: (v) => setState(() => _q = v),
+          decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Name, JIN number or PC',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8)))),
+      const SizedBox(height: 8),
+      Expanded(
+        child: rows.isEmpty
+            ? const Text('No one found')
+            : ListView.separated(
+                itemCount: rows.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (_, n) {
+                  final i = rows[n];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: Row(children: [
+                      Icon(Icons.circle, size: 9, color: _stateColor(i.state)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: Text(i.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w600))),
+                      const SizedBox(width: 8),
+                      Expanded(
+                          child: Text('${i.jin} · ${i.pc.toUpperCase()}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: soft))),
+                      const SizedBox(width: 8),
+                      Expanded(
+                          child: Text(scsAppState(i.state, i.seen),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: soft))),
+                    ]),
+                  );
+                }),
+      ),
+    ]);
+  }
 }
 
 class ScsInvite {
@@ -146,6 +272,9 @@ class ScsInvitePanel extends StatefulWidget {
   final Future<void> Function(ScsPerson p) invite, ask;
   final Future<void> Function(ScsInvite i) accept, cancel;
   final Future<void> Function(ScsRequest r) allow, take, cancelRequest;
+
+  /// Opens the list of who has the app; null: not for this person.
+  final Future<void> Function()? showInstalls;
   const ScsInvitePanel(
       {Key? key,
       required this.incoming,
@@ -159,7 +288,8 @@ class ScsInvitePanel extends StatefulWidget {
       required this.cancel,
       required this.allow,
       required this.take,
-      required this.cancelRequest})
+      required this.cancelRequest,
+      this.showInstalls})
       : super(key: key);
 
   @override
@@ -334,8 +464,16 @@ class _ScsInvitePanelState extends State<ScsInvitePanel> {
                   onPressed: _busy ? null : () => _run(() => widget.cancel(i)),
                   child: const Text('Cancel invite')),
             ])),
-          const Text('Connect to a person, or invite them to this PC',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+          Row(children: [
+            const Expanded(
+                child: Text('Connect to a person, or invite them to this PC',
+                    style:
+                        TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+            if (widget.showInstalls != null)
+              TextButton(
+                  onPressed: _busy ? null : () => _run(widget.showInstalls!),
+                  child: const Text('Who has the app')),
+          ]),
           const SizedBox(height: 8),
           TextField(
             controller: _text,
@@ -379,27 +517,31 @@ class _ScsInvitePanelState extends State<ScsInvitePanel> {
                 separatorBuilder: (_, __) => const Divider(height: 1),
                 itemBuilder: (_, n) {
                   final p = found[n];
+                  // Without the app there is nobody to answer: greyed out, not hidden.
+                  final off = _busy || !p.reachable;
                   return Padding(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     child: Row(children: [
                       Expanded(
+                          child: Opacity(
+                              opacity: p.reachable ? 1 : 0.5,
                           child: _twoLines(
                               p.name,
                               [
                                 p.jin,
                                 if (p.court.isNotEmpty) p.court,
-                                if (p.online) 'Online'
-                              ].join(' · '))),
+                                p.state
+                              ].join(' · ')))),
                       TextButton(
-                          onPressed: _busy
+                          onPressed: off
                               ? null
                               : () => _run(() => widget.invite(p), clear: true),
                           child: const Text('Invite')),
                       const SizedBox(width: 6),
                       ElevatedButton(
                           style: _teal(),
-                          onPressed: _busy
+                          onPressed: off
                               ? null
                               : () => _run(() => widget.ask(p), clear: true),
                           child: const Text('Connect')),

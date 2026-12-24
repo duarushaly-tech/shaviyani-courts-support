@@ -242,6 +242,7 @@ class _ScsInvitesState extends State<ScsInvites> {
   final _seen = <String>{};
   List<ScsInvite> _incoming = [], _sent = [];
   List<ScsRequest> _requests = [], _asked = [];
+  bool _it = false; // IT staff
 
   /// Requests asked from this window: it connects by itself once they are allowed.
   final _mine = <String>{};
@@ -308,6 +309,7 @@ class _ScsInvitesState extends State<ScsInvites> {
         _sent = sent;
         _requests = requests;
         _asked = asked;
+        _it = d['it'] == true;
       });
       // toList: every new one is noted, not only the first.
       final fresh = [...incoming.map((i) => i.id), ...requests.map((r) => r.id)]
@@ -327,8 +329,30 @@ class _ScsInvitesState extends State<ScsInvites> {
     }
   }
 
+  Future<void> _showInstalls() async {
+    final d = await _call('installs');
+    final list = ((d['installs'] as List?) ?? [])
+        .map((e) => ScsInstall.fromJson(e as Map<String, dynamic>))
+        .toList();
+    if (!mounted) return;
+    unawaited(showDialog(
+        context: context,
+        builder: (c) => AlertDialog(
+              title: const Text('Who has the app'),
+              content: SizedBox(
+                  width: 620,
+                  height: 420,
+                  child: ScsInstallsView(installs: list)),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.of(c).pop(),
+                    child: const Text('Close'))
+              ],
+            )));
+  }
+
   Future<List<ScsPerson>> _search(String q) async {
-    final d = await _call('people?q=${Uri.encodeQueryComponent(q)}');
+    final d = await _call('people?v=2&q=${Uri.encodeQueryComponent(q)}');
     return ((d['people'] as List?) ?? [])
         .map((e) => ScsPerson.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -420,5 +444,6 @@ class _ScsInvitesState extends State<ScsInvites> {
       cancel: _cancel,
       allow: _allow,
       take: _take,
-      cancelRequest: _cancelRequest);
+      cancelRequest: _cancelRequest,
+      showInstalls: _it ? _showInstalls : null);
 }

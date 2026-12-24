@@ -1971,7 +1971,9 @@ pub fn uninstall_me(kill_self: bool) -> ResultType<()> {
             }
         }
     }
-    run_cmds(get_uninstall(kill_self, true)?, true, "uninstall")
+    let cmds = get_uninstall(kill_self, true)?;
+    crate::scs::tell_uninstalled();
+    run_cmds(cmds, true, "uninstall")
 }
 
 fn write_vbs(cmds: String, tip: &str) -> ResultType<PathBuf> {

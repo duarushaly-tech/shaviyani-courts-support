@@ -140,4 +140,49 @@ void main() {
     expect(f('need.txt').existsSync(), false);
     await dir.delete(recursive: true);
   });
+
+  testWidgets('people without the app are shown greyed out and cannot be invited', (t) async {
+    final done = <String>[];
+    await t.pumpWidget(_app(_panel(
+      on: (w, id) => done.add('$w $id'),
+      search: (q) async => [
+        ScsPerson.fromJson({'id': 'a', 'jin': 'JIN1', 'name': 'Has It', 'court': '', 'app': 'offline', 'seen': 0}),
+        ScsPerson.fromJson({'id': 'b', 'jin': 'JIN2', 'name': 'Removed It', 'court': '', 'app': 'removed', 'seen': 5}),
+        ScsPerson.fromJson({'id': 'c', 'jin': 'JIN3', 'name': 'Never Had It', 'court': '', 'app': 'none'}),
+      ],
+    )));
+    await t.enterText(find.byType(TextField), 'it');
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pump();
+    expect(find.text('JIN1 · Offline'), findsOneWidget);
+    expect(find.text('JIN2 · App uninstalled'), findsOneWidget);
+    expect(find.text('JIN3 · App not installed'), findsOneWidget);
+    expect(t.widgetList<TextButton>(find.widgetWithText(TextButton, 'Invite')).map((b) => b.enabled), [true, false, false]);
+    expect(t.widgetList<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Connect')).map((b) => b.enabled), [true, false, false]);
+    await t.tap(find.text('Invite').last, warnIfMissed: false);
+    await t.pump();
+    expect(done, <String>[]);
+    expect(find.text('Who has the app'), findsNothing); // only for IT staff
+  });
+
+  test('last seen in words', () {
+    final now = DateTime.fromMillisecondsSinceEpoch(1000000 * 1000);
+    String at(int ago) => scsAppState('offline', 1000000 - ago, now: now);
+    expect([at(30), at(600), at(7200), at(86400), at(3 * 86400)],
+        ['Offline', 'Offline, seen 10 min ago', 'Offline, seen 2 h ago', 'Offline, seen 1 day ago', 'Offline, seen 3 days ago']);
+  });
+
+  testWidgets('list for IT staff: counts and filter', (t) async {
+    await t.pumpWidget(_app(const ScsInstallsView(installs: [
+      ScsInstall('First', 'JIN1', 'pc-1', 'online', 1),
+      ScsInstall('Second', 'JIN2', 'pc-2', 'removed', 1),
+      ScsInstall('Third', 'JIN3', 'pc-3', 'none', 1),
+    ])));
+    expect(find.text('1 with the app, 1 online now, 2 without it'), findsOneWidget);
+    expect(find.text('App uninstalled'), findsOneWidget);
+    await t.enterText(find.byType(TextField), 'pc-3');
+    await t.pump();
+    expect(find.text('Third'), findsOneWidget);
+    expect(find.text('First'), findsNothing);
+  });
 }

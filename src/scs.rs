@@ -16,7 +16,7 @@ const HANDED_OVER_ENV: &str = "SCS_HANDED_OVER";
 /// installed PCs update themselves when version.json has a higher one.
 /// The RustDesk base version (crate::VERSION, 1.5.5) is left alone: peers and the
 /// server use it to decide which features the other side supports.
-pub const VERSION: &str = "1.4.0";
+pub const VERSION: &str = "1.5.0";
 
 /// VERSION as one number for comparing releases: 1.2.3 is 10203.
 /// Builds before 1.0.3 compare only this "build" field (they were build 1 and 2).
@@ -199,6 +199,27 @@ pub fn watch_invites() {
             }
         }
     });
+}
+
+/// Tells the server that this PC is about to lose the app, so that nobody invites its user in vain.
+/// Uninstalling goes on whatever the answer; if it is refused, the next reports undo this.
+#[cfg(windows)]
+pub fn tell_uninstalled() {
+    let url = format!("{}/api/mc/uninstalled", API_SERVER);
+    let body = serde_json::json!({
+        "id": crate::ipc::get_id(),
+        "uuid": crate::encode64(hbb_common::get_uuid()),
+    });
+    let sent = crate::hbbs_http::create_http_client_with_url_strict(&url).and_then(|c| {
+        Ok(c.post(&url)
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .timeout(std::time::Duration::from_secs(5))
+            .send()?)
+    });
+    if let Err(e) = sent {
+        log::warn!("The server was not told about the uninstall: {}", e);
+    }
 }
 
 /// People connected to this PC now (counted in tray.rs).
